@@ -383,14 +383,13 @@ RETRY-COUNT: Number of retries attempted."
                  (with-current-buffer (get-buffer helm-raindrop--work-buffer-name)
                    (goto-char (point-max))
                    (helm-raindrop-insert-items data)
-                   (if (helm-raindrop-next-page-exist-p data)
-                       (helm-raindrop-do-http-request collection-id (1+ page) 0)
-                     ;; Current collection finished, check if there are more
-                     (if (helm-raindrop-next-collection-exist-p)
-                         ;; More collections to process
-                         (helm-raindrop-process-next-collection)
-                       ;; All collections processed
-                       (helm-raindrop-session-finish))))))
+                   (cond
+                    ((helm-raindrop-next-page-exist-p data)
+                     (helm-raindrop-do-http-request collection-id (1+ page) 0))
+                    ((helm-raindrop-next-collection-exist-p)
+                     (helm-raindrop-process-next-collection))
+                    (t
+                     (helm-raindrop-session-finish))))))
      :error (cl-function
              (lambda (&key error-thrown response &allow-other-keys)
                (helm-raindrop-update-ratelimit-from-headers response)
@@ -425,10 +424,8 @@ RETRY-COUNT: Number of retries attempted."
 (defun helm-raindrop-process-next-collection ()
   "Start processing next collection."
   (helm-raindrop-debug-collection-start)
-  (setq helm-raindrop--remaining-collection-ids
-        (cdr helm-raindrop--remaining-collection-ids))
-  (when helm-raindrop--remaining-collection-ids
-    (helm-raindrop-do-http-request (car helm-raindrop--remaining-collection-ids) 0 0)))
+  (pop helm-raindrop--remaining-collection-ids)
+  (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))
 
 (defun helm-raindrop-session-finish ()
   "Finalize session and save cache file."
