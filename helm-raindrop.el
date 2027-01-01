@@ -440,13 +440,13 @@ RETRY-COUNT: Number of retries attempted."
   "Abort session without saving cache file.
 URL: Request URL that failed.
 ERROR-THROWN: Error data."
-  (when (get-buffer helm-raindrop--work-buffer-name)
-    (kill-buffer helm-raindrop--work-buffer-name))
   (helm-raindrop-cleanup-session)
   (helm-raindrop-session-abort-message url error-thrown))
 
 (defun helm-raindrop-cleanup-session ()
-  "Reset session variables."
+  "Discard the work buffer and reset session variables."
+  (when (get-buffer helm-raindrop--work-buffer-name)
+    (kill-buffer helm-raindrop--work-buffer-name))
   (setq helm-raindrop--remaining-collection-ids nil
         helm-raindrop--collection-paths nil))
 
