@@ -91,6 +91,9 @@ nil: No logging, `info': Summary only, `debug': All messages."
 (defconst helm-raindrop--work-buffer-name " *helm-raindrop-work*"
   "Buffer name for storing fetched items.")
 
+(defconst helm-raindrop--api-base-url "https://api.raindrop.io/rest/v1"
+  "Base URL of Raindrop.io API.")
+
 (defconst helm-raindrop--http-status-ratelimit 429
   "HTTP status code for rate limit exceeded.")
 
@@ -298,22 +301,29 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
               (helm-raindrop-build-collection-paths roots children))
         (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))))))
 
+(defun helm-raindrop-api-get (path &rest settings)
+  "Send a GET request to PATH of Raindrop.io API.
+SETTINGS are passed to `request'."
+  (helm-raindrop-debug-page-start)
+  (apply #'request (concat helm-raindrop--api-base-url path)
+         :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
+         :parser 'json-read
+         settings))
+
 (defun helm-raindrop-fetch-collections (endpoint callback)
   "Fetch collections from ENDPOINT and pass them to CALLBACK."
-  (helm-raindrop-debug-page-start)
-  (let ((url (concat "https://api.raindrop.io/rest/v1" endpoint)))
-    (request url
-      :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
-      :parser 'json-read
-      :success (cl-function
-                (lambda (&key data &allow-other-keys)
-                  (let ((items (helm-raindrop-items data)))
-                    (if (and (vectorp items) (not (eq (alist-get 'result data) :json-false)))
-                        (funcall callback items)
-                      (helm-raindrop-session-abort url '(error "Invalid collection response"))))))
-      :error (cl-function
-              (lambda (&key error-thrown &allow-other-keys)
-                (helm-raindrop-session-abort url error-thrown))))))
+  (helm-raindrop-api-get
+   endpoint
+   :success (cl-function
+             (lambda (&key data response &allow-other-keys)
+               (let ((items (helm-raindrop-items data)))
+                 (if (and (vectorp items) (not (eq (alist-get 'result data) :json-false)))
+                     (funcall callback items)
+                   (helm-raindrop-session-abort (request-response-url response)
+                                                '(error "Invalid collection response"))))))
+   :error (cl-function
+           (lambda (&key error-thrown response &allow-other-keys)
+             (helm-raindrop-session-abort (request-response-url response) error-thrown)))))
 
 (defun helm-raindrop-build-collection-paths (roots children)
   "Map collection IDs to full paths using ROOTS and CHILDREN."
@@ -364,33 +374,30 @@ RETRY-COUNT: Number of retries attempted."
   (if (helm-raindrop-ratelimit-exceeded-p)
       (helm-raindrop-wait-for-ratelimit-reset collection-id page retry-count)
     ;; Continue with the request if rate limit is not exceeded
-    (helm-raindrop-debug-page-start)
-    (request
-      (helm-raindrop-get-url collection-id page)
-      :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
-      :parser 'json-read
-      :success (cl-function
-                (lambda (&key data response &allow-other-keys)
-                  (helm-raindrop-update-ratelimit-from-headers response)
-		  (helm-raindrop-debug-page-finish page (request-response-url response) data)
-                  (with-current-buffer (get-buffer helm-raindrop--work-buffer-name)
-                    (goto-char (point-max))
-                    (helm-raindrop-insert-items data)
-                    (if (helm-raindrop-next-page-exist-p data)
-                        (helm-raindrop-do-http-request collection-id (1+ page) 0)
-                      ;; Current collection finished, check if there are more
-                      (if (helm-raindrop-next-collection-exist-p)
-                          ;; More collections to process
-                          (helm-raindrop-process-next-collection)
-                        ;; All collections processed
-                        (helm-raindrop-session-finish))))))
-      :error (cl-function
-              (lambda (&key error-thrown response &allow-other-keys)
-                (helm-raindrop-update-ratelimit-from-headers response)
-                (if (helm-raindrop-should-retry-p (request-response-status-code response) retry-count)
-                    (helm-raindrop-handle-ratelimit-error response collection-id page retry-count)
-                  ;; Abort the session so that partial results are not saved
-                  (helm-raindrop-session-abort (request-response-url response) error-thrown)))))))
+    (helm-raindrop-api-get
+     (helm-raindrop-items-path collection-id page)
+     :success (cl-function
+               (lambda (&key data response &allow-other-keys)
+                 (helm-raindrop-update-ratelimit-from-headers response)
+                 (helm-raindrop-debug-page-finish page (request-response-url response) data)
+                 (with-current-buffer (get-buffer helm-raindrop--work-buffer-name)
+                   (goto-char (point-max))
+                   (helm-raindrop-insert-items data)
+                   (if (helm-raindrop-next-page-exist-p data)
+                       (helm-raindrop-do-http-request collection-id (1+ page) 0)
+                     ;; Current collection finished, check if there are more
+                     (if (helm-raindrop-next-collection-exist-p)
+                         ;; More collections to process
+                         (helm-raindrop-process-next-collection)
+                       ;; All collections processed
+                       (helm-raindrop-session-finish))))))
+     :error (cl-function
+             (lambda (&key error-thrown response &allow-other-keys)
+               (helm-raindrop-update-ratelimit-from-headers response)
+               (if (helm-raindrop-should-retry-p (request-response-status-code response) retry-count)
+                   (helm-raindrop-handle-ratelimit-error response collection-id page retry-count)
+                 ;; Abort the session so that partial results are not saved
+                 (helm-raindrop-session-abort (request-response-url response) error-thrown)))))))
 
 (defun helm-raindrop-init-remaining-collection-ids ()
   "Initialize collection IDs queue and validate configuration."
@@ -446,9 +453,9 @@ ERROR-THROWN: Error data."
   (setq helm-raindrop--remaining-collection-ids nil
         helm-raindrop--collection-paths nil))
 
-(defun helm-raindrop-get-url (collection-id page)
-  "Build API URL for COLLECTION-ID and PAGE."
-  (format "https://api.raindrop.io/rest/v1/raindrops/%s?%s"
+(defun helm-raindrop-items-path (collection-id page)
+  "Build API path for COLLECTION-ID and PAGE."
+  (format "/raindrops/%s?%s"
 	  collection-id
 	  (url-build-query-string
 	   `((page ,page)
