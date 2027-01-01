@@ -326,9 +326,12 @@ SETTINGS are passed to `request'."
    endpoint
    :success (cl-function
              (lambda (&key data response &allow-other-keys)
+               (helm-raindrop-update-ratelimit-from-headers response)
                (let ((items (helm-raindrop-items data)))
                  (if (and (vectorp items) (not (eq (alist-get 'result data) :json-false)))
-                     (funcall callback items)
+                     (progn
+                       (helm-raindrop-debug-collections-finish (request-response-url response) items)
+                       (funcall callback items))
                    (helm-raindrop-session-abort (request-response-url response)
                                                 '(error "Invalid collection response"))))))
    :error (cl-function
@@ -637,6 +640,19 @@ RESPONSE-BODY: Parsed JSON response."
                (or helm-raindrop--ratelimit-remaining 0)
                (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
                (helm-raindrop-format-current-time)))))
+
+(defun helm-raindrop-debug-collections-finish (url collections)
+  "Log successful API request for a collection list.
+URL: Request URL.
+COLLECTIONS: Fetched collections."
+  (when (eq helm-raindrop-debug-mode 'debug)
+    (message "[Raindrop] Succeed to GET %s [%d collections] (%0.1fsec) [rate limit: %d/%d] at %s."
+             url
+             (length collections)
+             (helm-raindrop-elapsed-seconds helm-raindrop--debug-start-time)
+             (or helm-raindrop--ratelimit-remaining 0)
+             (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
+             (helm-raindrop-format-current-time))))
 
 (defun helm-raindrop-session-abort-message (url error-thrown)
   "Report that the session was aborted.
