@@ -507,26 +507,6 @@ Returns nil if no highlights exist."
 
 ;;; Utilities
 
-(defun helm-raindrop-x-ratelimit-limit (response)
-  "Extract rate limit from RESPONSE headers."
-  (let ((headers (request-response-headers response)))
-    (cdr (assoc 'x-ratelimit-limit headers))))
-
-(defun helm-raindrop-x-ratelimit-remaining (response)
-  "Extract remaining requests from RESPONSE headers."
-  (let ((headers (request-response-headers response)))
-    (cdr (assoc 'x-ratelimit-remaining headers))))
-
-(defun helm-raindrop-x-ratelimit-reset (response)
-  "Extract rate limit reset time from RESPONSE headers."
-  (let ((headers (request-response-headers response)))
-    (cdr (assoc 'x-ratelimit-reset headers))))
-
-(defun helm-raindrop-retry-after (response)
-  "Extract retry-after seconds from RESPONSE headers."
-  (let ((headers (request-response-headers response)))
-    (cdr (assoc 'retry-after headers))))
-
 (defun helm-raindrop-items (response-body)
   "Extract items array from RESPONSE-BODY."
   (cdr (assoc 'items response-body)))
@@ -575,11 +555,11 @@ COLLECTION-ID, PAGE, and RETRY-COUNT are passed to retry."
 
 (defun helm-raindrop-update-ratelimit-from-headers (response)
   "Update rate limit variables from RESPONSE."
-  (if-let* ((limit (helm-raindrop-x-ratelimit-limit response)))
+  (if-let* ((limit (request-response-header response "x-ratelimit-limit")))
       (setq helm-raindrop--ratelimit-limit (string-to-number limit)))
-  (if-let* ((remaining (helm-raindrop-x-ratelimit-remaining response)))
+  (if-let* ((remaining (request-response-header response "x-ratelimit-remaining")))
       (setq helm-raindrop--ratelimit-remaining (string-to-number remaining)))
-  (if-let* ((reset (helm-raindrop-x-ratelimit-reset response)))
+  (if-let* ((reset (request-response-header response "x-ratelimit-reset")))
       (setq helm-raindrop--ratelimit-reset (string-to-number reset))))
 
 (defun helm-raindrop-should-retry-p (status-code retry-count)
@@ -597,7 +577,7 @@ RETRY-COUNT: Current attempt number."
   "Handle rate limit error and schedule retry.
 RESPONSE: HTTP response object.
 COLLECTION-ID, PAGE, RETRY-COUNT: Request parameters."
-  (let* ((retry-after (helm-raindrop-retry-after response))
+  (let* ((retry-after (request-response-header response "retry-after"))
 	 (wait-seconds (or (and retry-after (string-to-number retry-after))
 			   helm-raindrop--default-retry-after)))
     (helm-raindrop-debug-page-ratelimit-retry wait-seconds (1+ retry-count))
