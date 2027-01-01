@@ -471,9 +471,9 @@ ERROR-THROWN: Error data."
                ,@(when-let* ((path (gethash (alist-get 'collectionId item-data)
                                             helm-raindrop--collection-paths)))
                    `((collection . ,path)))
-               ,@(when-let* ((note (helm-raindrop-item-note item-data)))
-                   (unless (string-empty-p note)
-                     `((note . ,note))))
+               ,@(when-let* ((note (helm-raindrop-item-note item-data))
+                             ((not (string-empty-p note))))
+                   `((note . ,note)))
                ,@(when-let* ((tags (helm-raindrop-item-tags item-data)))
                    `((tags . ,tags)))
                (url . ,(helm-raindrop-item-url item-data))
@@ -485,20 +485,16 @@ ERROR-THROWN: Error data."
 (defun helm-raindrop-item-format-highlights-as-sexp (item)
   "Convert highlight annotations from API response ITEM to S-expression format.
 Returns nil if no highlights exist."
-  (when-let* ((highlights (alist-get 'highlights item)))
-    (let ((result '()))
-      (dolist (highlight (append highlights nil))
-        (let ((h-item '()))
-          (when-let* ((text (alist-get 'text highlight)))
-            (unless (string-empty-p text)
-              (push `(text . ,text) h-item)))
-          (when-let* ((note (alist-get 'note highlight)))
-            (unless (string-empty-p note)
-              (push `(note . ,note) h-item)))
-          (when h-item
-            (push (nreverse h-item) result))))
-      (when result
-        (nreverse result)))))
+  (seq-keep
+   (lambda (highlight)
+     (append
+      (when-let* ((text (alist-get 'text highlight))
+                  ((not (string-empty-p text))))
+        `((text . ,text)))
+      (when-let* ((note (alist-get 'note highlight))
+                  ((not (string-empty-p note))))
+        `((note . ,note)))))
+   (alist-get 'highlights item)))
 
 (defun helm-raindrop-next-page-exist-p (response-body)
   "Return non-nil if RESPONSE-BODY contain items."
