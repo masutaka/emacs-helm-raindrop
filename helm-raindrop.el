@@ -608,25 +608,25 @@ COLLECTION-ID, PAGE, RETRY-COUNT: Request parameters."
 PAGE: Current page number.
 URL: Request URL.
 RESPONSE-BODY: Parsed JSON response."
-  (if (eq page 0)
-      (setq helm-raindrop--debug-current-collection-total-items
-	    (helm-raindrop-total-count response-body))
-    (let ((items-count (length (helm-raindrop-items response-body))))
-      (cl-incf helm-raindrop--debug-current-collection-processed-items items-count)
-      (cl-incf helm-raindrop--debug-total-items items-count))
-    (when (eq helm-raindrop-debug-mode 'debug)
-      (let ((total-collections (length (helm-raindrop-normalize-collection-ids)))
-            (remaining-collections (length helm-raindrop--remaining-collection-ids)))
-        (message "[Raindrop] Succeed to GET %s [collections: %d/%d] [items: %d/%d] (%0.1fsec) [rate limit: %d/%d] at %s."
-                 url
-                 (1+ (- total-collections remaining-collections))
-                 total-collections
-                 helm-raindrop--debug-current-collection-processed-items
-                 helm-raindrop--debug-current-collection-total-items
-                 (helm-raindrop-elapsed-seconds helm-raindrop--debug-start-time)
-                 (or helm-raindrop--ratelimit-remaining 0)
-                 (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
-                 (helm-raindrop-format-current-time))))))
+  (when (eq page 0)
+    (setq helm-raindrop--debug-current-collection-total-items
+          (helm-raindrop-total-count response-body)))
+  (let ((items-count (length (helm-raindrop-items response-body))))
+    (cl-incf helm-raindrop--debug-current-collection-processed-items items-count)
+    (cl-incf helm-raindrop--debug-total-items items-count))
+  (when (eq helm-raindrop-debug-mode 'debug)
+    (let ((total-collections (length (helm-raindrop-normalize-collection-ids)))
+          (remaining-collections (length helm-raindrop--remaining-collection-ids)))
+      (message "[Raindrop] Succeed to GET %s [collections: %d/%d] [items: %d/%d] (%0.1fsec) [rate limit: %d/%d] at %s."
+               url
+               (1+ (- total-collections remaining-collections))
+               total-collections
+               helm-raindrop--debug-current-collection-processed-items
+               helm-raindrop--debug-current-collection-total-items
+               (helm-raindrop-elapsed-seconds helm-raindrop--debug-start-time)
+               (or helm-raindrop--ratelimit-remaining 0)
+               (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
+               (helm-raindrop-format-current-time)))))
 
 (defun helm-raindrop-session-abort-message (url error-thrown)
   "Report that the session was aborted.
