@@ -9,6 +9,14 @@
 
 アイテムが多いと、キャッシュを 1 回更新するだけで API リクエストは数百回に及びます。リクエストが終わるたびに、`request.el` のコールバックから次のリクエストを送ります。rate limit に達したときの待ち方は 2 種類あります。ファイルには、最後に 1 回だけ書き込みます。
 
+## collection のパス
+
+キャッシュの更新を始めると、まず `GET /collections` でルートの collection を、次に `GET /collections/childrens` で入れ子の collection を取得します。どちらも更新ごとに 1 回だけです。エラーが起きたら、429 でも待機やリトライはせず、`helm-raindrop-session-abort` で更新を中断します。
+
+両方の取得に成功したら、`parent.$id` を使って親子関係をたどり、collection ID ごとにルートからのパス（例: `Tech/Emacs`）を組み立てます。一覧に含まれない `Unsorted`（`-1`）と `Trash`（`-99`）の名前はパッケージで定義しています。
+
+`helm-raindrop-insert-items` は、各アイテムの `collectionId` からパスを調べ、アイテムと同じ行に保存します。Helm はこの行を検索するので、親の collection 名でも絞り込めます。
+
 ## collection と page の二重ループ
 
 Raindrop.io API は 1 リクエストにつき最大 50 件しか返しません。そのため collection ごとに page 0 から順に取得します。0 件のページが返ってきたら、その collection は終わりとみなします。この確認のために、collection ごとにリクエストが 1 回余分にかかります。
@@ -35,11 +43,11 @@ flowchart LR
     class FILE ok
 ```
 
-## 1 リクエストの 5 つの終わり方
+## アイテム取得時の 5 つの終わり方
 
 ループは `helm-raindrop-do-http-request` で実装しています。引数は collection ID、page 番号、リトライ回数の 3 つです。1 回の呼び出しは、必ず下の図の 5 つのどれかで終わります。そのうち 3 つでは、自分自身を呼び直してループを続けます。図では、この呼び直しを点線で示しています。
 
-残りの 2 つは実線の終点で、ここでだけセッションが終わります。キャッシュファイルに書き込むのは、そのうち `helm-raindrop-session-finish` だけです。
+残りの 2 つは実線の終点で、ここでループが終わります。キャッシュファイルに書き込むのは、そのうち `helm-raindrop-session-finish` だけです。
 
 ```mermaid
 flowchart TD
@@ -76,7 +84,7 @@ flowchart TD
 
 ## 2 種類の待ち方
 
-rate limit は、リクエストを送る前と、429（Too Many Requests）が返ってきた後の 2 か所で扱っています。
+アイテムの取得中は、リクエストを送る前と、429（Too Many Requests）が返ってきた後の 2 か所で rate limit を確認します。
 
 「事前の待機」では、すべてのレスポンスから `x-ratelimit-remaining` を読み取ります。これが 0 になると、次のリクエストを送る前に `x-ratelimit-reset` までスリープします。回数の上限はありません。この待機のために、キャッシュの更新に数分かかることがあります。
 
@@ -104,7 +112,7 @@ sequenceDiagram
 
 ## エラーの扱い
 
-リトライ対象の 429 以外のエラーが起きると、`helm-raindrop-session-abort` でセッションを終えます。collection のキューを空にし、work buffer は書き出さずに捨てます。そのため、更新に失敗しても前回のキャッシュファイルがそのまま残り、途中までの内容で上書きされることはありません。
+リトライ対象の 429 以外のエラーが起きると、`helm-raindrop-session-abort` でセッションを終えます。collection のキューとパスの対応表を空にし、work buffer は書き出さずに捨てます。そのため、更新に失敗しても前回のキャッシュファイルがそのまま残り、途中までの内容で上書きされることはありません。
 
 中断したことは、`helm-raindrop-debug-mode` の設定にかかわらず必ず message に出力します。更新は通常タイマーで実行されるため、失敗を知らせないと、キャッシュが古いままでも気づけないからです。
 
@@ -124,7 +132,9 @@ Wrote /Users/masutaka/.emacs.d/helm-raindrop
 | ステップ | 関数 |
 | --- | --- |
 | 起動（`M-x` またはタイマー） | `helm-raindrop-http-request` |
-| 1 リクエストとその分岐 | `helm-raindrop-do-http-request` |
+| ルートと入れ子の collection を取得 | `helm-raindrop-fetch-collections` |
+| collection ID とパスの対応表を作成 | `helm-raindrop-build-collection-paths` |
+| アイテムの取得とその分岐 | `helm-raindrop-do-http-request` |
 | rate limit の残数チェック | `helm-raindrop-ratelimit-exceeded-p` |
 | reset までスリープ | `helm-raindrop-wait-for-ratelimit-reset` |
 | 「レスポンスに items がある ?」 | `helm-raindrop-next-page-exist-p` |

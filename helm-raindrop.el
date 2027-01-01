@@ -34,6 +34,7 @@
 (require 'helm)
 (require 'json)
 (require 'request)
+(require 'seq)
 
 (defgroup helm-raindrop nil
   "Helm interface for Raindrop.io."
@@ -115,6 +116,9 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 (defvar helm-raindrop--remaining-collection-ids nil
   "Remaining collection IDs to process.")
 
+(defvar helm-raindrop--collection-paths nil
+  "Hash table mapping collection IDs to paths for the current update.")
+
 (defvar helm-raindrop--ratelimit-remaining nil
   "Remaining number of requests before hitting rate limit.")
 
@@ -171,30 +175,26 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
        (insert-file-contents helm-raindrop-file)))))
 
 (defun helm-raindrop-real-to-display (candidate)
-  "Transform CANDIDATE from S-expression to display format.
-Extract title and show it before the remaining S-expression."
+  "Display CANDIDATE with the collection path after the title."
   (condition-case nil
       (let* ((item (read candidate))
              (title (alist-get 'title item))
+             (collection (alist-get 'collection item))
              (tags (alist-get 'tags item))
              (url (alist-get 'url item))
              (remaining (cl-remove-if
                          (lambda (pair)
-                           (memq (car pair) '(title tags url)))
+                           (memq (car pair) '(title collection tags url)))
                          item))
              (tags-string (when tags
                             (mapconcat (lambda (tag)
                                          (format "#%s" tag))
                                        tags " "))))
-        (cond
-         ((and tags-string remaining)
-          (format "%s %s %s %S" title tags-string url remaining))
-         (tags-string
-          (format "%s %s %s" title tags-string url))
-         (remaining
-          (format "%s %s %S" title url remaining))
-         (t
-          (format "%s %s" title url))))
+        (string-join (delq nil (list title
+                                    (when collection (format "[%s]" collection))
+                                    tags-string url
+                                    (when remaining (prin1-to-string remaining))))
+                     " "))
     (error candidate)))
 
 ;;;###autoload
@@ -244,12 +244,15 @@ Extract title and show it before the remaining S-expression."
 (defun helm-raindrop-format-item (item)
   "Format ITEM (S-expression) as Markdown."
   (let ((title (alist-get 'title item))
+        (collection (alist-get 'collection item))
         (url (alist-get 'url item))
         (note (alist-get 'note item))
         (tags (alist-get 'tags item))
         (highlights (alist-get 'highlights item)))
     (concat
      (format "# %s\n\n" title)
+     (when collection
+       (format "## Collection\n\n%s\n\n" collection))
      (when note
        (format "## Note\n\n%s\n\n" note))
      (when tags
@@ -285,11 +288,72 @@ Extract title and show it before the remaining S-expression."
   (get-buffer-create helm-raindrop--work-buffer-name)
   (helm-raindrop-init-remaining-collection-ids)
   (helm-raindrop-init-ratelimit-state)
-  ;; Start the first request
-  (let ((collection-id (helm-raindrop-get-current-collection-id))
-        (page 0)
-        (retry-count 0))
-    (helm-raindrop-do-http-request collection-id page retry-count)))
+  (helm-raindrop-fetch-collections
+   "/collections"
+   (lambda (roots)
+     (helm-raindrop-fetch-collections
+      "/collections/childrens"
+      (lambda (children)
+        (setq helm-raindrop--collection-paths
+              (helm-raindrop-build-collection-paths roots children))
+        (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))))))
+
+(defun helm-raindrop-fetch-collections (endpoint callback)
+  "Fetch collections from ENDPOINT and pass them to CALLBACK."
+  (helm-raindrop-debug-page-start)
+  (let ((url (concat "https://api.raindrop.io/rest/v1" endpoint)))
+    (request url
+      :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
+      :parser 'json-read
+      :success (cl-function
+                (lambda (&key data &allow-other-keys)
+                  (let ((items (helm-raindrop-items data)))
+                    (if (and (vectorp items) (not (eq (alist-get 'result data) :json-false)))
+                        (funcall callback items)
+                      (helm-raindrop-session-abort url '(error "Invalid collection response"))))))
+      :error (cl-function
+              (lambda (&key error-thrown &allow-other-keys)
+                (helm-raindrop-session-abort url error-thrown))))))
+
+(defun helm-raindrop-build-collection-paths (roots children)
+  "Map collection IDs to full paths using ROOTS and CHILDREN."
+  (let ((paths (make-hash-table :test #'eql))
+        (by-parent (make-hash-table :test #'eql)))
+    (pcase-let ((`(,unsorted ,trash) (helm-raindrop-system-collection-names)))
+      (puthash -1 unsorted paths)
+      (puthash -99 trash paths))
+    (seq-doseq (child children)
+      (push child (gethash (alist-get '$id (alist-get 'parent child)) by-parent)))
+    (cl-labels ((visit (collection path)
+                  (let ((id (alist-get '_id collection)))
+                    (puthash id path paths)
+                    (dolist (child (gethash id by-parent))
+                      (visit child (concat path "/" (alist-get 'title child)))))))
+      (seq-doseq (root roots)
+        (visit root (alist-get 'title root))))
+    paths))
+
+(defun helm-raindrop-system-collection-names ()
+  "Return the names of Unsorted and Trash for the current language environment.
+Use Raindrop's translations only when the environment identifies a
+specific language, falling back to English otherwise.
+See https://github.com/raindropio/app/tree/master/src/assets/languages"
+  (pcase current-language-environment
+    ("Brazilian Portuguese" '("Não ordenado" "Lixeira"))
+    ((or "Chinese-GB" "Chinese-GBK" "Chinese-GB18030") '("未分类" "废纸篓"))
+    ((or "Chinese-BIG5" "Chinese-CNS" "Chinese-EUC-TW") '("未分類" "垃圾桶"))
+    ("Dutch" '("Ongesorteerd" "Prullenbak"))
+    ("French" '("Non trié" "Corbeille"))
+    ("German" '("Unsortiert" "Papierkorb"))
+    ("Italian" '("Indifferenziati" "Cestino"))
+    ("Japanese" '("未整理" "ゴミ箱"))
+    ("Korean" '("미분류" "휴지통"))
+    ("Polish" '("Niesortowane" "Kosz"))
+    ((or "Russian" "Cyrillic-KOI8") '("Несортированные" "Корзина"))
+    ("Spanish" '("Sin clasificar" "Papelera"))
+    ("Swedish" '("Osorterade" "Papperskorgen"))
+    ("Turkish" '("Sıralanmamış" "Çöp kutusu"))
+    (_ '("Unsorted" "Trash"))))
 
 (defun helm-raindrop-do-http-request (collection-id page retry-count)
   "Perform HTTP request to Raindrop.io API.
@@ -379,7 +443,8 @@ ERROR-THROWN: Error data."
 
 (defun helm-raindrop-cleanup-session ()
   "Reset session variables."
-  (setq helm-raindrop--remaining-collection-ids nil))
+  (setq helm-raindrop--remaining-collection-ids nil
+        helm-raindrop--collection-paths nil))
 
 (defun helm-raindrop-get-url (collection-id page)
   "Build API URL for COLLECTION-ID and PAGE."
@@ -396,13 +461,16 @@ ERROR-THROWN: Error data."
         (print-escape-newlines t))
     (dolist (item-data (append items nil))
       (prin1 `((title . ,(helm-raindrop-item-title item-data))
-               ,@(when-let ((note (helm-raindrop-item-note item-data)))
+               ,@(when-let* ((path (gethash (alist-get 'collectionId item-data)
+                                            helm-raindrop--collection-paths)))
+                   `((collection . ,path)))
+               ,@(when-let* ((note (helm-raindrop-item-note item-data)))
                    (unless (string-empty-p note)
                      `((note . ,note))))
-               ,@(when-let ((tags (helm-raindrop-item-tags item-data)))
+               ,@(when-let* ((tags (helm-raindrop-item-tags item-data)))
                    `((tags . ,tags)))
                (url . ,(helm-raindrop-item-url item-data))
-               ,@(when-let ((highlights (helm-raindrop-item-format-highlights-as-sexp item-data)))
+               ,@(when-let* ((highlights (helm-raindrop-item-format-highlights-as-sexp item-data)))
                    `((highlights . ,highlights))))
              (current-buffer))
       (insert "\n"))))
@@ -410,14 +478,14 @@ ERROR-THROWN: Error data."
 (defun helm-raindrop-item-format-highlights-as-sexp (item)
   "Convert highlight annotations from API response ITEM to S-expression format.
 Returns nil if no highlights exist."
-  (when-let ((highlights (alist-get 'highlights item)))
+  (when-let* ((highlights (alist-get 'highlights item)))
     (let ((result '()))
       (dolist (highlight (append highlights nil))
         (let ((h-item '()))
-          (when-let ((text (alist-get 'text highlight)))
+          (when-let* ((text (alist-get 'text highlight)))
             (unless (string-empty-p text)
               (push `(text . ,text) h-item)))
-          (when-let ((note (alist-get 'note highlight)))
+          (when-let* ((note (alist-get 'note highlight)))
             (unless (string-empty-p note)
               (push `(note . ,note) h-item)))
           (when h-item
@@ -500,11 +568,11 @@ COLLECTION-ID, PAGE, and RETRY-COUNT are passed to retry."
 
 (defun helm-raindrop-update-ratelimit-from-headers (response)
   "Update rate limit variables from RESPONSE."
-  (if-let ((limit (helm-raindrop-x-ratelimit-limit response)))
+  (if-let* ((limit (helm-raindrop-x-ratelimit-limit response)))
       (setq helm-raindrop--ratelimit-limit (string-to-number limit)))
-  (if-let ((remaining (helm-raindrop-x-ratelimit-remaining response)))
+  (if-let* ((remaining (helm-raindrop-x-ratelimit-remaining response)))
       (setq helm-raindrop--ratelimit-remaining (string-to-number remaining)))
-  (if-let ((reset (helm-raindrop-x-ratelimit-reset response)))
+  (if-let* ((reset (helm-raindrop-x-ratelimit-reset response)))
       (setq helm-raindrop--ratelimit-reset (string-to-number reset))))
 
 (defun helm-raindrop-should-retry-p (status-code retry-count)

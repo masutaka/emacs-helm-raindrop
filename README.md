@@ -19,6 +19,7 @@
 
 - Searches your Raindrop.io items with Helm's matching
 - Supports multiple collections and nested collections
+- Shows each item's collection path (e.g. `Tech/Emacs`) and lets you search by collection name
 - Shows the title, URL, tags, notes, and highlights of each item
 - Supports Japanese search with Migemo
 - Updates its cache periodically and asynchronously
