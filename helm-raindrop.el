@@ -319,8 +319,9 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
   "Map collection IDs to full paths using ROOTS and CHILDREN."
   (let ((paths (make-hash-table :test #'eql))
         (by-parent (make-hash-table :test #'eql)))
-    (puthash -1 "Unsorted" paths)
-    (puthash -99 "Trash" paths)
+    (pcase-let ((`(,unsorted ,trash) (helm-raindrop-system-collection-names)))
+      (puthash -1 unsorted paths)
+      (puthash -99 trash paths))
     (seq-doseq (child children)
       (push child (gethash (alist-get '$id (alist-get 'parent child)) by-parent)))
     (cl-labels ((visit (collection path)
@@ -331,6 +332,28 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
       (seq-doseq (root roots)
         (visit root (alist-get 'title root))))
     paths))
+
+(defun helm-raindrop-system-collection-names ()
+  "Return the names of Unsorted and Trash for the current language environment.
+Use Raindrop's translations only when the environment identifies a
+specific language, falling back to English otherwise.
+See https://github.com/raindropio/app/tree/master/src/assets/languages"
+  (pcase current-language-environment
+    ("Brazilian Portuguese" '("Não ordenado" "Lixeira"))
+    ((or "Chinese-GB" "Chinese-GBK" "Chinese-GB18030") '("未分类" "废纸篓"))
+    ((or "Chinese-BIG5" "Chinese-CNS" "Chinese-EUC-TW") '("未分類" "垃圾桶"))
+    ("Dutch" '("Ongesorteerd" "Prullenbak"))
+    ("French" '("Non trié" "Corbeille"))
+    ("German" '("Unsortiert" "Papierkorb"))
+    ("Italian" '("Indifferenziati" "Cestino"))
+    ("Japanese" '("未整理" "ゴミ箱"))
+    ("Korean" '("미분류" "휴지통"))
+    ("Polish" '("Niesortowane" "Kosz"))
+    ((or "Russian" "Cyrillic-KOI8") '("Несортированные" "Корзина"))
+    ("Spanish" '("Sin clasificar" "Papelera"))
+    ("Swedish" '("Osorterade" "Papperskorgen"))
+    ("Turkish" '("Sıralanmamış" "Çöp kutusu"))
+    (_ '("Unsorted" "Trash"))))
 
 (defun helm-raindrop-do-http-request (collection-id page retry-count)
   "Perform HTTP request to Raindrop.io API.
