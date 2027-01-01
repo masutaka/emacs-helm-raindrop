@@ -15,13 +15,13 @@
 
 ## Introduction
 
-`helm-raindrop.el` provides a Helm interface for [Raindrop.io](https://raindrop.io/):
+`helm-raindrop.el` is a Helm interface for [Raindrop.io](https://raindrop.io/).
 
-- Fuzzy search through your Raindrop.io items with Helm's powerful matching
-- Support for multiple collections and nested collections
-- Display of title, URL, tags, notes, and highlights for each item
-- Migemo support for Japanese search
-- Automatic caching with asynchronous periodic updates
+- Searches your Raindrop.io items with Helm's matching
+- Supports multiple collections and nested collections
+- Shows the title, URL, tags, notes, and highlights of each item
+- Supports Japanese search with Migemo
+- Updates its cache periodically and asynchronously
 
 ## Demo
 
@@ -55,7 +55,7 @@ You can install `helm-raindrop.el` from [MELPA](https://melpa.org) with package.
 (helm-raindrop-initialize)
 ```
 
-helm-raindrop.el is designed to use a test token instead of an access token, based on the reasons outlined in the [official documentation](https://developer.raindrop.io/v1/authentication/token):
+helm-raindrop.el uses a test token instead of an access token, because the [official documentation](https://developer.raindrop.io/v1/authentication/token) says:
 
 > [!NOTE]
 > If you just want to test your application, or do not plan to access any data except yours account you don't need to make all of those steps.
@@ -74,9 +74,9 @@ M-x helm-raindrop
 
 #### Available Actions
 
-- **Browse URL** (default): Open the selected item in your web browser
-- **Copy ITEM**: Copy item information to clipboard in Markdown format
-- **Show ITEM**: Display item information in a dedicated buffer in Markdown format
+- Browse URL (default): Open the selected item in your web browser
+- Copy ITEM: Copy item information to clipboard in Markdown format
+- Show ITEM: Display item information in a dedicated buffer in Markdown format
 
 #### Key Bindings
 
@@ -107,7 +107,6 @@ A Helm source that can be used in your own Helm configurations or combined with 
 - `helm-raindrop-access-token` (default: `nil`)
     - Your Raindrop.io test token
     - You can create one at https://app.raindrop.io/settings/integrations
-    - This is a required setting
 - `helm-raindrop-collection-ids` (default: `nil`)
     - Collection IDs to fetch items from
     - If the collection URL is `https://app.raindrop.io/my/123456`, then use `"123456"`
@@ -119,7 +118,6 @@ A Helm source that can be used in your own Helm configurations or combined with 
     - Examples:
         - `"123456"` (single collection)
         - `'("123456" "789012")` (multiple collections)
-    - This is a required setting
 
 ### Optional Settings
 
@@ -140,4 +138,4 @@ A Helm source that can be used in your own Helm configurations or combined with 
 
 ## Architecture
 
-[docs/architecture.md](./docs/architecture.md) describes how the cache file gets filled: the collection and page loop, the two kinds of rate limit waiting, and what happens to the cache when an update fails.
+[docs/architecture.md](./docs/architecture.md) describes how the cache file is created. It covers the collection and page loop, the two ways of waiting on the rate limit, and what happens to the cache when an update fails.

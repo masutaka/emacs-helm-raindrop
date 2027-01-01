@@ -7,13 +7,13 @@
 
 `helm-raindrop.el` がキャッシュファイル `helm-raindrop-file` を作るまでの仕組みです。
 
-アイテムが多いと、キャッシュを 1 回更新するだけで API リクエストは数百回に及びます。`request.el` のコールバックが次のリクエストを呼ぶ形で連鎖し、2 種類の待ち方で間隔が空き、最後にちょうど 1 回だけファイルに書き込みます。
+アイテムが多いと、キャッシュを 1 回更新するだけで API リクエストは数百回に及びます。リクエストが終わるたびに、`request.el` のコールバックから次のリクエストを送ります。rate limit に達したときの待ち方は 2 種類あります。ファイルには、最後に 1 回だけ書き込みます。
 
 ## collection と page の二重ループ
 
-Raindrop.io API は 1 リクエストにつき最大 50 件しか返しません。そのため collection ごとに page 0 から順にたどります。0 件のページが返ってきた時点でその collection は終わりとみなすので、collection 1 つにつき空振りのリクエストが 1 回入ります。
+Raindrop.io API は 1 リクエストにつき最大 50 件しか返しません。そのため collection ごとに page 0 から順に取得します。0 件のページが返ってきたら、その collection は終わりとみなします。この確認のために、collection ごとにリクエストが 1 回余分にかかります。
 
-取得したアイテムは隠しバッファ（`helm-raindrop--work-buffer-name`）に溜め込みます。すべての collection を取り終えるまで `helm-raindrop-file` には何も書きません。
+取得したアイテムは隠しバッファ（`helm-raindrop--work-buffer-name`）に溜めます。すべての collection を取り終えるまで `helm-raindrop-file` には何も書きません。
 
 ```mermaid
 flowchart LR
@@ -37,9 +37,9 @@ flowchart LR
 
 ## 1 リクエストの 5 つの終わり方
 
-ループの全体が `helm-raindrop-do-http-request` に収まっています。引数は collection ID、page 番号、リトライ回数の 3 つで、1 回の呼び出しは必ず次の 5 つのどれかで終わります。そのうち 3 つは自分自身を呼び直し、この 3 つがループを回します。下の図の点線がその自己呼び出しにあたります。
+ループは `helm-raindrop-do-http-request` で実装しています。引数は collection ID、page 番号、リトライ回数の 3 つです。1 回の呼び出しは、必ず下の図の 5 つのどれかで終わります。そのうち 3 つでは、自分自身を呼び直してループを続けます。図では、この呼び直しを点線で示しています。
 
-実線の終点は 2 つだけで、そこでセッションが止まります。キャッシュファイルに触れるのは片方だけです。
+残りの 2 つは実線の終点で、ここでだけセッションが終わります。キャッシュファイルに書き込むのは、そのうち `helm-raindrop-session-finish` だけです。
 
 ```mermaid
 flowchart TD
@@ -76,11 +76,11 @@ flowchart TD
 
 ## 2 種類の待ち方
 
-rate limit は 2 か所で扱っています。片方はリクエストを送る前に、もう片方は 429（Too Many Requests）が返ってきた後に動きます。
+rate limit は、リクエストを送る前と、429（Too Many Requests）が返ってきた後の 2 か所で扱っています。
 
-「事前の待機」では、すべてのレスポンスから `x-ratelimit-remaining` を読み取ります。これが 0 になると、次の呼び出しはリクエストを送る手前で止まり、`x-ratelimit-reset` までスリープします。回数の上限はありません。キャッシュの更新に数分かかることがあるのは、これが理由です。
+「事前の待機」では、すべてのレスポンスから `x-ratelimit-remaining` を読み取ります。これが 0 になると、次のリクエストを送る前に `x-ratelimit-reset` までスリープします。回数の上限はありません。この待機のために、キャッシュの更新に数分かかることがあります。
 
-「事後のリトライ」が動くのは、サーバーが 429 を返してきた後です。`retry-after` だけスリープして同じ page をやり直し、多くても 3 回でやめます。
+「事後のリトライ」では、サーバーが 429 を返した後に、`retry-after` だけスリープして同じ page をやり直します。リトライは多くても 3 回です。
 
 ```mermaid
 sequenceDiagram
@@ -104,9 +104,9 @@ sequenceDiagram
 
 ## エラーの扱い
 
-リトライ対象の 429 以外のエラーが起きると、`helm-raindrop-session-abort` を通ってセッションを終えます。collection のキューを空にし、work buffer は書き出さずに捨てます。更新に失敗したときは、前回のキャッシュファイルがそのまま残ります。途中までの内容で上書きすることはありません。
+リトライ対象の 429 以外のエラーが起きると、`helm-raindrop-session-abort` でセッションを終えます。collection のキューを空にし、work buffer は書き出さずに捨てます。そのため、更新に失敗しても前回のキャッシュファイルがそのまま残り、途中までの内容で上書きされることはありません。
 
-中断したことは、`helm-raindrop-debug-mode` の設定にかかわらず必ず message に出力します。通常はタイマーから更新が走るため、黙って失敗するとキャッシュが古いまま気づけないからです。
+中断したことは、`helm-raindrop-debug-mode` の設定にかかわらず必ず message に出力します。更新は通常タイマーで実行されるため、失敗を知らせないと、キャッシュが古いままでも気づけないからです。
 
 ```
 [Raindrop] Aborted: failed (error "peculiar") to GET https://api.raindrop.io/... (730.3sec) at 2025-09-26 16:17:32.  /Users/masutaka/.emacs.d/helm-raindrop was not updated.

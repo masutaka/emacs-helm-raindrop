@@ -55,7 +55,7 @@ https://github.com/user-attachments/assets/291b762c-4a8c-4721-a188-db8900619d6c
 (helm-raindrop-initialize)
 ```
 
-helm-raindrop.el が使うのはテストトークンです。アクセストークンは必要ありません。[公式ドキュメント](https://developer.raindrop.io/v1/authentication/token)に次の記載があるためです。
+helm-raindrop.el では、アクセストークンではなくテストトークンを使います。[公式ドキュメント](https://developer.raindrop.io/v1/authentication/token)に次の記載があるためです。
 
 > [!NOTE]
 > If you just want to test your application, or do not plan to access any data except yours account you don't need to make all of those steps.
@@ -74,9 +74,9 @@ M-x helm-raindrop
 
 #### アクション
 
-- **Browse URL**（デフォルト）: 選択したアイテムをブラウザで開く
-- **Copy ITEM**: アイテムの情報を Markdown 形式でクリップボードにコピーする
-- **Show ITEM**: アイテムの情報を Markdown 形式で専用バッファに表示する
+- Browse URL（デフォルト）: 選択したアイテムをブラウザで開く
+- Copy ITEM: アイテムの情報を Markdown 形式でクリップボードにコピーする
+- Show ITEM: アイテムの情報を Markdown 形式で専用バッファに表示する
 
 #### キーバインド
 
@@ -86,7 +86,7 @@ M-x helm-raindrop
 
 ### `helm-raindrop-source`
 
-Helm ソースとして公開しているので、自分の Helm 設定に組み込んだり、他のソースと組み合わせたりできます。
+自分の Helm 設定に組み込んだり、他のソースと組み合わせたりできる Helm ソースです。
 
 ```lisp
 ;; 単独のソースとして使う
@@ -107,7 +107,6 @@ Helm ソースとして公開しているので、自分の Helm 設定に組み
 - `helm-raindrop-access-token`（デフォルト: `nil`）
     - Raindrop.io のテストトークン
     - https://app.raindrop.io/settings/integrations で作成できます
-    - 必須の設定です
 - `helm-raindrop-collection-ids`（デフォルト: `nil`）
     - アイテムを取得する collection の ID
     - collection の URL が `https://app.raindrop.io/my/123456` なら `"123456"` を指定します
@@ -119,7 +118,6 @@ Helm ソースとして公開しているので、自分の Helm 設定に組み
     - 例:
         - `"123456"`（collection 1 つ）
         - `'("123456" "789012")`（collection 複数）
-    - 必須の設定です
 
 ### 任意の設定
 
@@ -140,4 +138,4 @@ Helm ソースとして公開しているので、自分の Helm 設定に組み
 
 ## Architecture
 
-キャッシュファイルができるまでの流れは [docs/architecture_ja.md](./docs/architecture_ja.md) にまとめています。collection と page のループ、2 種類の rate limit の待ち方、更新に失敗したときにキャッシュがどうなるかを扱っています。
+キャッシュファイルができるまでの流れは [docs/architecture_ja.md](./docs/architecture_ja.md) にまとめています。collection と page のループ、rate limit の 2 種類の待ち方、更新に失敗したときのキャッシュの扱いを説明しています。

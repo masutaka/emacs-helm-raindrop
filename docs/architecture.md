@@ -5,15 +5,15 @@
   <a href="./architecture_ja.md"><img alt="日本語のアーキテクチャドキュメント" src="https://img.shields.io/badge/日本語-d9d9d9"></a>
 </p>
 
-How `helm-raindrop.el` fills its cache file, `helm-raindrop-file`.
+This document describes how `helm-raindrop.el` creates its cache file, `helm-raindrop-file`.
 
-With a large collection, a single cache update fans out into hundreds of API requests. They are chained through `request.el` callbacks, throttled by two different kinds of waiting, and written to the file exactly once. This document maps that machinery.
+With many items, a single cache update takes hundreds of API requests. Each request is sent from the `request.el` callback of the previous one. There are two ways of waiting when the rate limit is reached. The file is written only once, at the end.
 
 ## The collection and page loop
 
-The Raindrop.io API returns at most 50 items per request, so every collection is walked page by page from page 0. A collection is finished when a page comes back with zero items, which costs one extra request per collection.
+The Raindrop.io API returns at most 50 items per request, so each collection is fetched page by page from page 0. A collection is finished when a page comes back with zero items, which costs one extra request per collection.
 
-Items are accumulated in a hidden work buffer (`helm-raindrop--work-buffer-name`). Nothing reaches `helm-raindrop-file` until every collection has been fetched.
+Items are collected in a hidden work buffer (`helm-raindrop--work-buffer-name`). Nothing reaches `helm-raindrop-file` until every collection has been fetched.
 
 ```mermaid
 flowchart LR
@@ -37,9 +37,9 @@ flowchart LR
 
 ## One request, five outcomes
 
-`helm-raindrop-do-http-request` is the whole loop. It takes a collection ID, a page number and a retry count, and every call ends in one of five ways. Three of them call it again, which is what keeps the loop turning; the dotted edges below are those self-calls.
+The loop is implemented in `helm-raindrop-do-http-request`. It takes a collection ID, a page number and a retry count. Every call ends in one of the five ways shown below. In three of them, the function calls itself again to continue the loop. The dotted edges are those calls.
 
-The two solid end states are the only places where the session stops, and only one of them touches the cache file.
+The other two are the end states reached by solid edges, and the session stops only there. Of the two, only `helm-raindrop-session-finish` writes the cache file.
 
 ```mermaid
 flowchart TD
@@ -76,11 +76,11 @@ flowchart TD
 
 ## Two kinds of waiting
 
-The rate limit is handled in two places: one runs before a request is sent, the other after a 429 (Too Many Requests) comes back.
+The rate limit is handled in two places: before a request is sent, and after a 429 (Too Many Requests) comes back.
 
-The **preemptive gate** reads `x-ratelimit-remaining` from every response. Once it hits 0, the next call stops *before* sending anything and sleeps until `x-ratelimit-reset`. It has no attempt limit, and it is what makes a full update occasionally take minutes rather than seconds.
+The preemptive gate reads `x-ratelimit-remaining` from every response. When it reaches 0, the next call sleeps until `x-ratelimit-reset` before sending its request. There is no limit on the number of waits. Because of this wait, an update can take several minutes.
 
-The **reactive retry** only runs after the server has already answered 429. It sleeps for `retry-after` and tries the same page again, at most three times.
+The reactive retry runs after the server returns 429. It sleeps for `retry-after` and tries the same page again, at most three times.
 
 ```mermaid
 sequenceDiagram
@@ -104,15 +104,15 @@ sequenceDiagram
 
 ## Failure handling
 
-Any error that is not a retryable 429 ends the session through `helm-raindrop-session-abort`: the collection queue is cleared and the work buffer is discarded without being written. A failed update therefore leaves the previous cache file untouched rather than replacing it with a truncated one.
+Any error that is not a retryable 429 ends the session through `helm-raindrop-session-abort`. The collection queue is cleared and the work buffer is discarded without being written. A failed update therefore leaves the previous cache file as it was and never overwrites it with partial results.
 
-The abort is always reported, regardless of `helm-raindrop-debug-mode`, because updates normally run from a timer where a silent failure would leave a stale cache unnoticed:
+The abort is always reported, regardless of `helm-raindrop-debug-mode`. Updates normally run from a timer, so without a message you would not notice that the cache is out of date.
 
 ```
 [Raindrop] Aborted: failed (error "peculiar") to GET https://api.raindrop.io/... (730.3sec) at 2025-09-26 16:17:32.  /Users/masutaka/.emacs.d/helm-raindrop was not updated.
 ```
 
-A completed session logs a summary instead, when `helm-raindrop-debug-mode` is `info` or `debug`:
+A completed session logs a summary when `helm-raindrop-debug-mode` is `info` or `debug`.
 
 ```
 Wrote /Users/masutaka/.emacs.d/helm-raindrop

@@ -4,7 +4,7 @@
 
 ## Architecture
 
-The fetch loop is harder to follow than its size suggests: hundreds of chained `request.el` callbacks, two different ways of waiting on the rate limit, and a single write at the very end. Read `docs/architecture.md` before changing that flow, and update it whenever the flow changes.
+The fetch loop is hard to follow. It chains hundreds of `request.el` callbacks, waits on the rate limit in two different ways, and writes the cache file only once, at the end. Read `docs/architecture.md` before changing that flow, and update it whenever the flow changes.
 
 ## Verifying a change
 
