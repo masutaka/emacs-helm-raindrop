@@ -1,4 +1,4 @@
-;;; helm-raindrop.el --- Raindrop.io with helm interface -*- lexical-binding: t; -*-
+;;; helm-raindrop.el --- Helm interface for Raindrop.io -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025 by Takashi Masuda
 
@@ -6,6 +6,7 @@
 ;; URL: https://github.com/masutaka/emacs-helm-raindrop
 ;; Version: 0.2.1
 ;; Package-Requires: ((emacs "29.1") (helm "4.0.4") (request "0.3.2"))
+;; Keywords: convenience, hypermedia
 
 ;; This program is free software: you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -22,11 +23,20 @@
 
 ;;; Commentary:
 ;;
-;; This package provides a Helm interface for browsing and searching
-;; Raindrop.io items.  It supports multiple collections, nested collections,
-;; automatic caching, and rate limit handling.
+;; This package lets you search your Raindrop.io items with Helm.  Items
+;; are cached in a local file that is updated periodically, and you can
+;; search them by title, URL, tag, note, highlight or collection name.
 ;;
-;; Basic usage: M-x helm-raindrop RET
+;; Setup:
+;;
+;;   (setq helm-raindrop-access-token "Your app test token")
+;;   (setq helm-raindrop-collection-ids "123456")
+;;   (helm-raindrop-initialize)
+;;
+;; Create a test token at https://app.raindrop.io/settings/integrations.
+;; The collection ID is the number in https://app.raindrop.io/my/123456.
+;;
+;; Usage: M-x helm-raindrop RET
 
 ;;; Code:
 
