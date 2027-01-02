@@ -628,7 +628,12 @@ RETRY-COUNT: Attempt number."
   (unless helm-raindrop-access-token
     (error "Variable `helm-raindrop-access-token' is nil"))
   (unless helm-raindrop-collections
-    (error "Variable `helm-raindrop-collections' is nil"))
+    (if (or (boundp 'helm-raindrop-collection-ids)
+            (get 'helm-raindrop-collection-ids 'saved-value))
+        (error "`helm-raindrop-collection-ids' and `helm-raindrop-source' were removed.  \
+Use `helm-raindrop-collections' and `helm-raindrop-sources' instead.  \
+See https://github.com/masutaka/emacs-helm-raindrop#setup")
+      (error "Variable `helm-raindrop-collections' is nil")))
   (helm-raindrop-set-timer))
 
 (provide 'helm-raindrop)
