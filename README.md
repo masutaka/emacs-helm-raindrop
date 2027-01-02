@@ -107,7 +107,7 @@ A function that returns a list of Helm sources, one per collection. Use it in yo
     - `NAME` is shown in the source header. It can be any unique string and does not have to match the name on Raindrop.io
     - After you change a `NAME`, its items appear once the cache is updated
     - If the collection URL is `https://app.raindrop.io/my/123456`, then use `"123456"` as `ID`
-    - Special IDs:
+    - Special IDs ([official documentation](https://developer.raindrop.io/v1/raindrops/multiple)):
         - `"0"`: All items (except trash)
         - `"-1"`: Unsorted items
         - `"-99"`: Trash items

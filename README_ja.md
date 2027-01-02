@@ -107,7 +107,7 @@ collection ごとの Helm ソースをリストで返す関数です。自分の
     - 名前はソースの見出しに表示されます。重複しなければ、Raindrop.io 上の名前と違っていてもかまいません
     - 名前を変えると、次にキャッシュが更新されるまで、その collection のアイテムは表示されません
     - collection の URL が `https://app.raindrop.io/my/123456` なら、ID に `"123456"` を指定します
-    - 特別な ID:
+    - 特別な ID（[公式ドキュメント](https://developer.raindrop.io/v1/raindrops/multiple)）:
         - `"0"`: 全アイテム（ゴミ箱を除く）
         - `"-1"`: 未整理のアイテム
         - `"-99"`: ゴミ箱のアイテム
