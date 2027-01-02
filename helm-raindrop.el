@@ -141,23 +141,20 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 (defvar helm-raindrop--timer nil
   "Timer object for automatic cache updates.")
 
-(defvar helm-raindrop--debug-start-time nil
-  "Start time for debugging individual API requests.")
+(defvar helm-raindrop--session-start-time nil
+  "Start time of the current session.")
 
-(defvar helm-raindrop--debug-total-start-time nil
-  "Start time for debugging the entire session.")
-
-(defvar helm-raindrop--debug-request-count 0
+(defvar helm-raindrop--session-request-count 0
   "Number of API requests made in the current session.")
 
-(defvar helm-raindrop--debug-current-collection-processed-items 0
-  "Number of items processed in the current collection.")
+(defvar helm-raindrop--session-item-count 0
+  "Number of items fetched in the current session.")
 
-(defvar helm-raindrop--debug-current-collection-total-items 0
+(defvar helm-raindrop--collection-item-count 0
+  "Number of items fetched in the current collection.")
+
+(defvar helm-raindrop--collection-total-count 0
   "Total number of items in the current collection.")
-
-(defvar helm-raindrop--debug-total-items 0
-  "Total number of items processed across all collections.")
 
 ;;; Helm source
 
@@ -297,7 +294,9 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 (defun helm-raindrop-http-request ()
   "Fetch all items from configured collections and cache them."
   (interactive)
-  (helm-raindrop-debug-session-start)
+  (setq helm-raindrop--session-start-time (current-time)
+        helm-raindrop--session-request-count 0
+        helm-raindrop--session-item-count 0)
   (when (get-buffer helm-raindrop--work-buffer-name)
     (kill-buffer helm-raindrop--work-buffer-name))
   (get-buffer-create helm-raindrop--work-buffer-name)
@@ -308,7 +307,7 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 (defun helm-raindrop-api-get (path &rest settings)
   "Send a GET request to PATH of Raindrop.io API.
 SETTINGS are passed to `request'."
-  (helm-raindrop-debug-page-start)
+  (cl-incf helm-raindrop--session-request-count)
   (apply #'request (concat helm-raindrop--api-base-url path)
          :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
          :parser 'json-read
@@ -323,29 +322,31 @@ RETRY-COUNT: Number of retries attempted."
   (if (helm-raindrop-ratelimit-exceeded-p)
       (helm-raindrop-wait-for-ratelimit-reset collection-id page retry-count)
     ;; Continue with the request if rate limit is not exceeded
-    (helm-raindrop-api-get
-     (helm-raindrop-items-path collection-id page)
-     :success (cl-function
-               (lambda (&key data response &allow-other-keys)
+    (let ((start-time (current-time)))
+      (helm-raindrop-api-get
+       (helm-raindrop-items-path collection-id page)
+       :success (cl-function
+                 (lambda (&key data response &allow-other-keys)
+                   (helm-raindrop-update-ratelimit-from-headers response)
+                   (helm-raindrop-count-items page data)
+                   (helm-raindrop-log-page-finish (request-response-url response) start-time)
+                   (with-current-buffer (get-buffer helm-raindrop--work-buffer-name)
+                     (goto-char (point-max))
+                     (helm-raindrop-insert-items data)
+                     (cond
+                      ((helm-raindrop-next-page-exist-p data)
+                       (helm-raindrop-do-http-request collection-id (1+ page) 0))
+                      ((helm-raindrop-next-collection-exist-p)
+                       (helm-raindrop-process-next-collection))
+                      (t
+                       (helm-raindrop-session-finish))))))
+       :error (cl-function
+               (lambda (&key error-thrown response &allow-other-keys)
                  (helm-raindrop-update-ratelimit-from-headers response)
-                 (helm-raindrop-debug-page-finish page (request-response-url response) data)
-                 (with-current-buffer (get-buffer helm-raindrop--work-buffer-name)
-                   (goto-char (point-max))
-                   (helm-raindrop-insert-items data)
-                   (cond
-                    ((helm-raindrop-next-page-exist-p data)
-                     (helm-raindrop-do-http-request collection-id (1+ page) 0))
-                    ((helm-raindrop-next-collection-exist-p)
-                     (helm-raindrop-process-next-collection))
-                    (t
-                     (helm-raindrop-session-finish))))))
-     :error (cl-function
-             (lambda (&key error-thrown response &allow-other-keys)
-               (helm-raindrop-update-ratelimit-from-headers response)
-               (if (helm-raindrop-should-retry-p (request-response-status-code response) retry-count)
-                   (helm-raindrop-handle-ratelimit-error response collection-id page retry-count)
-                 ;; Abort the session so that partial results are not saved
-                 (helm-raindrop-session-abort (request-response-url response) error-thrown)))))))
+                 (if (helm-raindrop-should-retry-p (request-response-status-code response) retry-count)
+                     (helm-raindrop-handle-ratelimit-error response collection-id page retry-count)
+                   ;; Abort the session so that partial results are not saved
+                   (helm-raindrop-session-abort (request-response-url response) error-thrown))))))))
 
 (defun helm-raindrop-init-remaining-collections ()
   "Initialize the collection queue and validate configuration."
@@ -367,7 +368,6 @@ RETRY-COUNT: Number of retries attempted."
 
 (defun helm-raindrop-process-next-collection ()
   "Start processing next collection."
-  (helm-raindrop-debug-collection-start)
   (pop helm-raindrop--remaining-collections)
   (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))
 
@@ -378,7 +378,7 @@ RETRY-COUNT: Number of retries attempted."
       (with-current-buffer work-buffer
         (write-region (point-min) (point-max) helm-raindrop-file))))
   (helm-raindrop-cleanup-session)
-  (helm-raindrop-debug-session-finish))
+  (helm-raindrop-log-session-finish))
 
 (defun helm-raindrop-session-abort (url error-thrown)
   "Abort session without saving cache file.
@@ -484,7 +484,7 @@ Returns nil if no highlights exist."
   "Schedule retry after rate limit reset.
 COLLECTION-ID, PAGE, and RETRY-COUNT are passed to retry."
   (let ((wait-seconds (max 0 (- helm-raindrop--ratelimit-reset (float-time)))))
-    (helm-raindrop-debug-page-ratelimit-wait wait-seconds)
+    (helm-raindrop-log 'info "Rate limit reached. Waiting %0.1f seconds..." wait-seconds)
     (run-at-time wait-seconds nil #'helm-raindrop-do-http-request collection-id page retry-count)))
 
 (defun helm-raindrop-update-ratelimit-from-headers (response)
@@ -514,60 +514,54 @@ COLLECTION-ID, PAGE, RETRY-COUNT: Request parameters."
   (let* ((retry-after (request-response-header response "retry-after"))
 	 (wait-seconds (or (and retry-after (string-to-number retry-after))
 			   helm-raindrop--default-retry-after)))
-    (helm-raindrop-debug-page-ratelimit-retry wait-seconds (1+ retry-count))
+    (helm-raindrop-log 'info "Rate limit error (429). Retrying in %d seconds... (attempt %d/%d)"
+                       wait-seconds (1+ retry-count) helm-raindrop--max-retries)
     (run-at-time wait-seconds nil #'helm-raindrop-do-http-request collection-id page (1+ retry-count))))
 
-;;; Debug
+;;; Log
 
-(defsubst helm-raindrop-elapsed-seconds (time)
-  "Calculate elapsed seconds since TIME."
-  (time-to-seconds (time-subtract (current-time) time)))
+(defun helm-raindrop-log (level format-string &rest args)
+  "Show a message if `helm-raindrop-debug-mode' enables LEVEL.
+LEVEL: `info' or `debug'.
+FORMAT-STRING and ARGS are passed to `format-message'."
+  (when (memq helm-raindrop-debug-mode (if (eq level 'info) '(info debug) '(debug)))
+    (message "[Raindrop] %s" (apply #'format-message format-string args))))
 
-(defsubst helm-raindrop-format-current-time ()
-  "Format current time as \"YYYY-MM-DD HH:MM:SS\" string."
-  (format-time-string "%F %T"))
+(defun helm-raindrop-count-items (page response-body)
+  "Add the items in RESPONSE-BODY to the counters.
+PAGE: Page number (0-indexed).  The first page resets the collection counters."
+  (when (= page 0)
+    (setq helm-raindrop--collection-item-count 0
+          helm-raindrop--collection-total-count (helm-raindrop-total-count response-body)))
+  (let ((count (length (helm-raindrop-items response-body))))
+    (cl-incf helm-raindrop--collection-item-count count)
+    (cl-incf helm-raindrop--session-item-count count)))
 
-(defun helm-raindrop-debug-session-start ()
-  "Initialize debug counters for session."
-  (setq helm-raindrop--debug-total-start-time (current-time)
-	helm-raindrop--debug-request-count 0
-	helm-raindrop--debug-total-items 0)
-  (helm-raindrop-debug-collection-start))
-
-(defun helm-raindrop-debug-collection-start ()
-  "Reset debug counters for new collection."
-  (setq helm-raindrop--debug-current-collection-processed-items 0
-        helm-raindrop--debug-current-collection-total-items 0))
-
-(defun helm-raindrop-debug-page-start ()
-  "Record start of API request."
-  (cl-incf helm-raindrop--debug-request-count)
-  (setq helm-raindrop--debug-start-time (current-time)))
-
-(defun helm-raindrop-debug-page-finish (page url response-body)
+(defun helm-raindrop-log-page-finish (url start-time)
   "Log successful API request.
-PAGE: Current page number.
 URL: Request URL.
-RESPONSE-BODY: Parsed JSON response."
-  (when (eq page 0)
-    (setq helm-raindrop--debug-current-collection-total-items
-          (helm-raindrop-total-count response-body)))
-  (let ((items-count (length (helm-raindrop-items response-body))))
-    (cl-incf helm-raindrop--debug-current-collection-processed-items items-count)
-    (cl-incf helm-raindrop--debug-total-items items-count))
-  (when (eq helm-raindrop-debug-mode 'debug)
-    (let ((total-collections (length helm-raindrop-collections))
-          (remaining-collections (length helm-raindrop--remaining-collections)))
-      (message "[Raindrop] Succeed to GET %s [collections: %d/%d] [items: %d/%d] (%0.1fsec) [rate limit: %d/%d] at %s."
-               url
-               (1+ (- total-collections remaining-collections))
-               total-collections
-               helm-raindrop--debug-current-collection-processed-items
-               helm-raindrop--debug-current-collection-total-items
-               (helm-raindrop-elapsed-seconds helm-raindrop--debug-start-time)
-               (or helm-raindrop--ratelimit-remaining 0)
-               (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
-               (helm-raindrop-format-current-time)))))
+START-TIME: Time when the request was sent."
+  (let ((total-collections (length helm-raindrop-collections))
+        (remaining-collections (length helm-raindrop--remaining-collections)))
+    (helm-raindrop-log 'debug "Succeed to GET %s [collections: %d/%d] [items: %d/%d] (%0.1fsec) [rate limit: %d/%d] at %s."
+                       url
+                       (1+ (- total-collections remaining-collections))
+                       total-collections
+                       helm-raindrop--collection-item-count
+                       helm-raindrop--collection-total-count
+                       (float-time (time-since start-time))
+                       (or helm-raindrop--ratelimit-remaining 0)
+                       (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
+                       (format-time-string "%F %T"))))
+
+(defun helm-raindrop-log-session-finish ()
+  "Log session completion summary."
+  (helm-raindrop-log 'info "Total: %d requests completed for %d collections (%d items) in %0.1fsec at %s."
+                     helm-raindrop--session-request-count
+                     (length helm-raindrop-collections)
+                     helm-raindrop--session-item-count
+                     (float-time (time-since helm-raindrop--session-start-time))
+                     (format-time-string "%F %T")))
 
 (defun helm-raindrop-session-abort-message (url error-thrown)
   "Report that the session was aborted.
@@ -578,34 +572,9 @@ ERROR-THROWN: Error data."
   (message "[Raindrop] Aborted: failed %S to GET %s (%0.1fsec) at %s.  %s was not updated."
            error-thrown
            url
-           (helm-raindrop-elapsed-seconds helm-raindrop--debug-total-start-time)
-           (helm-raindrop-format-current-time)
+           (float-time (time-since helm-raindrop--session-start-time))
+           (format-time-string "%F %T")
            helm-raindrop-file))
-
-(defun helm-raindrop-debug-page-ratelimit-wait (wait-seconds)
-  "Log rate limit wait.
-WAIT-SECONDS: Delay before retry."
-  (when (memq helm-raindrop-debug-mode '(info debug))
-    (message "[Raindrop] Rate limit reached. Waiting %0.1f seconds..."
-             wait-seconds)))
-
-(defun helm-raindrop-debug-page-ratelimit-retry (wait-seconds retry-count)
-  "Log rate limit retry.
-WAIT-SECONDS: Delay before retry.
-RETRY-COUNT: Attempt number."
-  (when (memq helm-raindrop-debug-mode '(info debug))
-    (message "[Raindrop] Rate limit error (429). Retrying in %d seconds... (attempt %d/%d)"
-             wait-seconds retry-count helm-raindrop--max-retries)))
-
-(defun helm-raindrop-debug-session-finish ()
-  "Log session completion summary."
-  (when (memq helm-raindrop-debug-mode '(info debug))
-    (message "[Raindrop] Total: %d requests completed for %d collections (%d items) in %0.1fsec at %s."
-             helm-raindrop--debug-request-count
-             (length helm-raindrop-collections)
-             helm-raindrop--debug-total-items
-             (helm-raindrop-elapsed-seconds helm-raindrop--debug-total-start-time)
-             (helm-raindrop-format-current-time))))
 
 ;;; Timer
 
