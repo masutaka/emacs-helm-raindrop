@@ -9,19 +9,13 @@ This document describes how `helm-raindrop.el` creates its cache file, `helm-rai
 
 With many items, a single cache update takes hundreds of API requests. Each request is sent from the `request.el` callback of the previous one. There are two ways of waiting when the rate limit is reached. The file is written only once, at the end.
 
-## Collection paths
-
-Each cache update starts with two requests, in order. `GET /collections` returns root collections and `GET /collections/childrens` returns nested collections. If either request fails, even with a 429, `helm-raindrop-session-abort` ends the update without waiting or retrying.
-
-Once both requests succeed, the package uses `parent.$id` to build a table mapping each collection ID to its full path, such as `Tech/Emacs`. The package supplies the names `Unsorted` (`-1`) and `Trash` (`-99`) because these collections are absent from both lists.
-
-During the item loop, `helm-raindrop-insert-items` looks up each item's `collectionId` and stores the path on the same cache line as the item. Helm matches against that line, so a parent collection name also finds items in its descendants.
-
 ## The collection and page loop
 
 The Raindrop.io API returns at most 50 items per request, so each collection is fetched page by page from page 0. A collection is finished when a page comes back with zero items, which costs one extra request per collection.
 
 Items are collected in a hidden work buffer (`helm-raindrop--work-buffer-name`). Nothing reaches `helm-raindrop-file` until every collection has been fetched.
+
+Each item is stored on one line, together with the name its collection has in `helm-raindrop-collections`. All collections share this one file, and each Helm source loads only the lines with its own collection name.
 
 ```mermaid
 flowchart LR
@@ -43,11 +37,11 @@ flowchart LR
     class FILE ok
 ```
 
-## Five outcomes of an item request
+## One request, five outcomes
 
 The loop is implemented in `helm-raindrop-do-http-request`. It takes a collection ID, a page number and a retry count. Every call ends in one of the five ways shown below. In three of them, the function calls itself again to continue the loop. The dotted edges are those calls.
 
-The other two are the end states reached by solid edges, where the loop ends. Of the two, only `helm-raindrop-session-finish` writes the cache file.
+The other two are the end states reached by solid edges, and the session stops only there. Of the two, only `helm-raindrop-session-finish` writes the cache file.
 
 ```mermaid
 flowchart TD
@@ -84,7 +78,7 @@ flowchart TD
 
 ## Two kinds of waiting
 
-The item loop handles the rate limit in two places: before a request is sent, and after a 429 (Too Many Requests) comes back.
+The rate limit is handled in two places: before a request is sent, and after a 429 (Too Many Requests) comes back.
 
 The preemptive gate reads `x-ratelimit-remaining` from every response. When it reaches 0, the next call sleeps until `x-ratelimit-reset` before sending its request. There is no limit on the number of waits. Because of this wait, an update can take several minutes.
 
@@ -112,7 +106,7 @@ sequenceDiagram
 
 ## Failure handling
 
-Any error that is not a retryable 429 ends the session through `helm-raindrop-session-abort`. The collection queue and path table are cleared and the work buffer is discarded without being written. A failed update therefore leaves the previous cache file as it was and never overwrites it with partial results.
+Any error that is not a retryable 429 ends the session through `helm-raindrop-session-abort`. The collection queue is cleared and the work buffer is discarded without being written. A failed update therefore leaves the previous cache file as it was and never overwrites it with partial results.
 
 The abort is always reported, regardless of `helm-raindrop-debug-mode`. Updates normally run from a timer, so without a message you would not notice that the cache is out of date.
 
@@ -132,9 +126,7 @@ Wrote /Users/masutaka/.emacs.d/helm-raindrop
 | Step | Function |
 | --- | --- |
 | Entry point, from `M-x` or the timer | `helm-raindrop-http-request` |
-| Fetch root and nested collections | `helm-raindrop-fetch-collections` |
-| Build the path table | `helm-raindrop-build-collection-paths` |
-| One item request and its branches | `helm-raindrop-do-http-request` |
+| One request and its branches | `helm-raindrop-do-http-request` |
 | Rate limit gate | `helm-raindrop-ratelimit-exceeded-p` |
 | Sleep until reset | `helm-raindrop-wait-for-ratelimit-reset` |
 | "Any items in response?" | `helm-raindrop-next-page-exist-p` |

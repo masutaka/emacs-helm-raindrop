@@ -19,7 +19,7 @@
 
 - Helm の絞り込みで Raindrop.io のアイテムを検索できます
 - 複数の collection と、その入れ子に対応しています
-- 各アイテムに collection のパス（例: `Tech/Emacs`）を表示します。collection 名でも検索できます
+- アイテムを collection ごとの Helm ソースに分けて表示します
 - 各アイテムのタイトル、URL、タグ、ノート、ハイライトを表示します
 - Migemo による日本語検索に対応しています
 - キャッシュは非同期で定期的に更新されます
@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/291b762c-4a8c-4721-a188-db8900619d6c
 
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collection-ids "123456") ;; https://app.raindrop.io/my/123456 なら 123456
+(setq helm-raindrop-collections '(("Tech" . "123456"))) ;; https://app.raindrop.io/my/123456 なら 123456
 (helm-raindrop-initialize)
 ```
 
@@ -52,7 +52,10 @@ https://github.com/user-attachments/assets/291b762c-4a8c-4721-a188-db8900619d6c
 
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collection-ids '("123456" "789012" "345678")) ;; 複数の collection ID
+(setq helm-raindrop-collections
+      '(("未整理" . "-1")
+        ("Tech" . "123456")
+        ("Recipes" . "789012")))
 (helm-raindrop-initialize)
 ```
 
@@ -85,19 +88,19 @@ M-x helm-raindrop
 - `TAB`: アクションの一覧を表示する
 - `C-j`: Helm を閉じずにプレビューする
 
-### `helm-raindrop-source`
+### `helm-raindrop-sources`
 
-自分の Helm 設定に組み込んだり、他のソースと組み合わせたりできる Helm ソースです。
+collection ごとの Helm ソースをリストで返す関数です。自分の Helm 設定に組み込んだり、他のソースと組み合わせたりできます。
 
 ```lisp
-;; 単独のソースとして使う
-(helm :sources 'helm-raindrop-source
+;; Raindrop.io のソースだけを使う
+(helm :sources (helm-raindrop-sources)
       :buffer "*helm raindrop*")
 
 ;; 他のソースと組み合わせる
-(helm :sources '(helm-raindrop-source
-                 helm-source-bookmarks
-                 helm-source-recentf)
+(helm :sources (append (helm-raindrop-sources)
+                       '(helm-source-bookmarks
+                         helm-source-recentf))
       :buffer "*helm multi*")
 ```
 
@@ -108,22 +111,22 @@ M-x helm-raindrop
 - `helm-raindrop-access-token`（デフォルト: `nil`）
     - Raindrop.io のテストトークン
     - https://app.raindrop.io/settings/integrations で作成できます
-- `helm-raindrop-collection-ids`（デフォルト: `nil`）
-    - アイテムを取得する collection の ID
-    - collection の URL が `https://app.raindrop.io/my/123456` なら `"123456"` を指定します
-    - 文字列 1 つ、または複数の collection を指定する文字列のリストを渡せます
-    - 特別な値:
+- `helm-raindrop-collections`（デフォルト: `nil`）
+    - アイテムを取得する collection。`(名前 . ID)` の alist で指定します
+    - Helm には、この順番で表示されます
+    - 名前はソースの見出しに表示されます。重複しなければ、Raindrop.io 上の名前と違っていてもかまいません
+    - 名前を変えると、次にキャッシュが更新されるまで、その collection のアイテムは表示されません
+    - collection の URL が `https://app.raindrop.io/my/123456` なら、ID に `"123456"` を指定します
+    - 特別な ID:
         - `"0"`: 全アイテム（ゴミ箱を除く）
         - `"-1"`: 未整理のアイテム
         - `"-99"`: ゴミ箱のアイテム
-    - 例:
-        - `"123456"`（collection 1 つ）
-        - `'("123456" "789012")`（collection 複数）
 
 ### 任意の設定
 
 - `helm-raindrop-include-nested-collections`（デフォルト: `t`）
     - 入れ子になった collection のアイテムも取得するかどうか
+    - 取得したアイテムは、設定した親 collection のソースに表示されます
 - `helm-raindrop-file`（デフォルト: `~/.emacs.d/helm-raindrop`）
     - Raindrop.io のアイテムを保存するキャッシュファイルのパス
     - このファイルは一定間隔で自動的に更新されます

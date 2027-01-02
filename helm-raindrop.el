@@ -30,7 +30,7 @@
 ;; Setup:
 ;;
 ;;   (setq helm-raindrop-access-token "Your app test token")
-;;   (setq helm-raindrop-collection-ids "123456")
+;;   (setq helm-raindrop-collections '(("Tech" . "123456")))
 ;;   (helm-raindrop-initialize)
 ;;
 ;; Create a test token at https://app.raindrop.io/settings/integrations.
@@ -58,14 +58,14 @@ Create one at https://app.raindrop.io/settings/integrations"
 		 string)
   :group 'helm-raindrop)
 
-(defcustom helm-raindrop-collection-ids nil
-  "Collection IDs to fetch items from.
-Can be a string (\"123456\") or list of strings ('(\"123456\" \"789012\")).
-For https://app.raindrop.io/my/123456, use \"123456\".
-Special values: \"0\" for all items, \"-1\" for unsorted, \"-99\" for trash."
-  :type '(choice (const nil)
-		 string
-		 (repeat string))
+(defcustom helm-raindrop-collections nil
+  "Alist of collections to fetch items from, as (NAME . ID).
+Each collection becomes a separate Helm source, in this order.  NAME is
+any unique string and is shown in the source header.
+For https://app.raindrop.io/my/123456, use \"123456\" as ID.
+Special IDs: \"0\" for all items, \"-1\" for unsorted, \"-99\" for trash."
+  :type '(alist :key-type (string :tag "Name")
+                :value-type (string :tag "ID"))
   :group 'helm-raindrop)
 
 (defcustom helm-raindrop-include-nested-collections t
@@ -126,11 +126,8 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 (defvar helm-raindrop--full-frame helm-full-frame
   "Whether to use full frame for Helm session.")
 
-(defvar helm-raindrop--remaining-collection-ids nil
-  "Remaining collection IDs to process.")
-
-(defvar helm-raindrop--collection-paths nil
-  "Hash table mapping collection IDs to paths for the current update.")
+(defvar helm-raindrop--remaining-collections nil
+  "Remaining collections to process, as (NAME . ID).")
 
 (defvar helm-raindrop--ratelimit-remaining nil
   "Remaining number of requests before hitting rate limit.")
@@ -164,14 +161,18 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
 
 ;;; Helm source
 
-(defvar helm-raindrop-source
-  (helm-build-in-buffer-source "Raindrops"
-    :init #'helm-raindrop-load
+(defun helm-raindrop-sources ()
+  "Return a list of Helm sources, one for each of `helm-raindrop-collections'."
+  (mapcar #'helm-raindrop-build-source (mapcar #'car helm-raindrop-collections)))
+
+(defun helm-raindrop-build-source (name)
+  "Build a Helm source for searching items of the collection NAME."
+  (helm-build-in-buffer-source (format "Raindrop (%s)" name)
+    :init (lambda () (helm-raindrop-load name))
     :real-to-display #'helm-raindrop-real-to-display
     :action 'helm-raindrop-action
     :multiline t
-    :migemo t)
-  "Helm source for searching Raindrop.io items.")
+    :migemo t))
 
 (defmacro helm-raindrop-file-check (&rest body)
   "Execute BODY only if the cache file exists."
@@ -180,19 +181,21 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
      (message "%s not found. Please wait up to %d minutes."
 	      helm-raindrop-file (/ helm-raindrop-interval 60))))
 
-(defun helm-raindrop-load ()
-  "Load cached items into Helm candidate buffer."
+(defun helm-raindrop-load (name)
+  "Load cached items of the collection NAME into Helm candidate buffer."
   (helm-raindrop-file-check
    (with-current-buffer (helm-candidate-buffer 'global)
      (let ((coding-system-for-read 'utf-8))
-       (insert-file-contents helm-raindrop-file)))))
+       (insert-file-contents helm-raindrop-file))
+     (let ((case-fold-search nil))
+       (keep-lines (regexp-quote (prin1-to-string `(collection . ,name)))
+                   (point-min) (point-max))))))
 
 (defun helm-raindrop-real-to-display (candidate)
-  "Display CANDIDATE with the collection path after the title."
+  "Display CANDIDATE without the collection, which the source header shows."
   (condition-case nil
       (let* ((item (read candidate))
              (title (alist-get 'title item))
-             (collection (alist-get 'collection item))
              (tags (alist-get 'tags item))
              (url (alist-get 'url item))
              (remaining (cl-remove-if
@@ -204,7 +207,6 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
                                          (format "#%s" tag))
                                        tags " "))))
         (string-join (delq nil (list title
-                                    (when collection (format "[%s]" collection))
                                     tags-string url
                                     (when remaining (prin1-to-string remaining))))
                      " "))
@@ -216,7 +218,7 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
   (interactive)
   (let ((helm-full-frame helm-raindrop--full-frame))
     (helm-raindrop-file-check
-     (helm :sources helm-raindrop-source
+     (helm :sources (helm-raindrop-sources)
 	   :prompt "Find Raindrops: "))))
 
 ;;; Helm action
@@ -299,17 +301,9 @@ See https://developer.raindrop.io/v1/raindrops/multiple")
   (when (get-buffer helm-raindrop--work-buffer-name)
     (kill-buffer helm-raindrop--work-buffer-name))
   (get-buffer-create helm-raindrop--work-buffer-name)
-  (helm-raindrop-init-remaining-collection-ids)
+  (helm-raindrop-init-remaining-collections)
   (helm-raindrop-init-ratelimit-state)
-  (helm-raindrop-fetch-collections
-   "/collections"
-   (lambda (roots)
-     (helm-raindrop-fetch-collections
-      "/collections/childrens"
-      (lambda (children)
-        (setq helm-raindrop--collection-paths
-              (helm-raindrop-build-collection-paths roots children))
-        (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))))))
+  (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))
 
 (defun helm-raindrop-api-get (path &rest settings)
   "Send a GET request to PATH of Raindrop.io API.
@@ -319,64 +313,6 @@ SETTINGS are passed to `request'."
          :headers `(("Authorization" . ,(concat "Bearer " helm-raindrop-access-token)))
          :parser 'json-read
          settings))
-
-(defun helm-raindrop-fetch-collections (endpoint callback)
-  "Fetch collections from ENDPOINT and pass them to CALLBACK."
-  (helm-raindrop-api-get
-   endpoint
-   :success (cl-function
-             (lambda (&key data response &allow-other-keys)
-               (helm-raindrop-update-ratelimit-from-headers response)
-               (let ((items (helm-raindrop-items data)))
-                 (if (and (vectorp items) (not (eq (alist-get 'result data) :json-false)))
-                     (progn
-                       (helm-raindrop-debug-collections-finish (request-response-url response) items)
-                       (funcall callback items))
-                   (helm-raindrop-session-abort (request-response-url response)
-                                                '(error "Invalid collection response"))))))
-   :error (cl-function
-           (lambda (&key error-thrown response &allow-other-keys)
-             (helm-raindrop-session-abort (request-response-url response) error-thrown)))))
-
-(defun helm-raindrop-build-collection-paths (roots children)
-  "Map collection IDs to full paths using ROOTS and CHILDREN."
-  (let ((paths (make-hash-table :test #'eql))
-        (by-parent (make-hash-table :test #'eql)))
-    (pcase-let ((`(,unsorted ,trash) (helm-raindrop-system-collection-names)))
-      (puthash -1 unsorted paths)
-      (puthash -99 trash paths))
-    (seq-doseq (child children)
-      (push child (gethash (alist-get '$id (alist-get 'parent child)) by-parent)))
-    (cl-labels ((visit (collection path)
-                  (let ((id (alist-get '_id collection)))
-                    (puthash id path paths)
-                    (dolist (child (gethash id by-parent))
-                      (visit child (concat path "/" (alist-get 'title child)))))))
-      (seq-doseq (root roots)
-        (visit root (alist-get 'title root))))
-    paths))
-
-(defun helm-raindrop-system-collection-names ()
-  "Return the names of Unsorted and Trash for the current language environment.
-Use Raindrop's translations only when the environment identifies a
-specific language, falling back to English otherwise.
-See https://github.com/raindropio/app/tree/master/src/assets/languages"
-  (pcase current-language-environment
-    ("Brazilian Portuguese" '("Não ordenado" "Lixeira"))
-    ((or "Chinese-GB" "Chinese-GBK" "Chinese-GB18030") '("未分类" "废纸篓"))
-    ((or "Chinese-BIG5" "Chinese-CNS" "Chinese-EUC-TW") '("未分類" "垃圾桶"))
-    ("Dutch" '("Ongesorteerd" "Prullenbak"))
-    ("French" '("Non trié" "Corbeille"))
-    ("German" '("Unsortiert" "Papierkorb"))
-    ("Italian" '("Indifferenziati" "Cestino"))
-    ("Japanese" '("未整理" "ゴミ箱"))
-    ("Korean" '("미분류" "휴지통"))
-    ("Polish" '("Niesortowane" "Kosz"))
-    ((or "Russian" "Cyrillic-KOI8") '("Несортированные" "Корзина"))
-    ("Spanish" '("Sin clasificar" "Papelera"))
-    ("Swedish" '("Osorterade" "Papperskorgen"))
-    ("Turkish" '("Sıralanmamış" "Çöp kutusu"))
-    (_ '("Unsorted" "Trash"))))
 
 (defun helm-raindrop-do-http-request (collection-id page retry-count)
   "Perform HTTP request to Raindrop.io API.
@@ -411,33 +347,28 @@ RETRY-COUNT: Number of retries attempted."
                  ;; Abort the session so that partial results are not saved
                  (helm-raindrop-session-abort (request-response-url response) error-thrown)))))))
 
-(defun helm-raindrop-init-remaining-collection-ids ()
-  "Initialize collection IDs queue and validate configuration."
-  (setq helm-raindrop--remaining-collection-ids
-        (helm-raindrop-normalize-collection-ids))
-  (unless helm-raindrop--remaining-collection-ids
-    (error "No collection IDs configured.  Please set `helm-raindrop-collection-ids'")))
+(defun helm-raindrop-init-remaining-collections ()
+  "Initialize the collection queue and validate configuration."
+  (setq helm-raindrop--remaining-collections helm-raindrop-collections)
+  (unless helm-raindrop--remaining-collections
+    (error "No collections configured.  Please set `helm-raindrop-collections'")))
 
-(defun helm-raindrop-normalize-collection-ids ()
-  "Convert collection IDs to list format."
-  (cond
-   ((null helm-raindrop-collection-ids) nil)
-   ((stringp helm-raindrop-collection-ids) (list helm-raindrop-collection-ids))
-   ((listp helm-raindrop-collection-ids) helm-raindrop-collection-ids)
-   (t (error "Invalid type for `helm-raindrop-collection-ids'"))))
+(defun helm-raindrop-get-current-collection-name ()
+  "Return current collection name."
+  (caar helm-raindrop--remaining-collections))
 
 (defun helm-raindrop-get-current-collection-id ()
   "Return current collection ID."
-  (car helm-raindrop--remaining-collection-ids))
+  (cdar helm-raindrop--remaining-collections))
 
 (defun helm-raindrop-next-collection-exist-p ()
   "Return non-nil if more collections remain."
-  (cdr helm-raindrop--remaining-collection-ids))
+  (cdr helm-raindrop--remaining-collections))
 
 (defun helm-raindrop-process-next-collection ()
   "Start processing next collection."
   (helm-raindrop-debug-collection-start)
-  (pop helm-raindrop--remaining-collection-ids)
+  (pop helm-raindrop--remaining-collections)
   (helm-raindrop-do-http-request (helm-raindrop-get-current-collection-id) 0 0))
 
 (defun helm-raindrop-session-finish ()
@@ -460,8 +391,7 @@ ERROR-THROWN: Error data."
   "Discard the work buffer and reset session variables."
   (when (get-buffer helm-raindrop--work-buffer-name)
     (kill-buffer helm-raindrop--work-buffer-name))
-  (setq helm-raindrop--remaining-collection-ids nil
-        helm-raindrop--collection-paths nil))
+  (setq helm-raindrop--remaining-collections nil))
 
 (defun helm-raindrop-items-path (collection-id page)
   "Build API path for COLLECTION-ID and PAGE."
@@ -478,9 +408,7 @@ ERROR-THROWN: Error data."
         (print-escape-newlines t))
     (dolist (item-data (append items nil))
       (prin1 `((title . ,(helm-raindrop-item-title item-data))
-               ,@(when-let* ((path (gethash (alist-get 'collectionId item-data)
-                                            helm-raindrop--collection-paths)))
-                   `((collection . ,path)))
+               (collection . ,(helm-raindrop-get-current-collection-name))
                ,@(when-let* ((note (helm-raindrop-item-note item-data))
                              ((not (string-empty-p note))))
                    `((note . ,note)))
@@ -628,8 +556,8 @@ RESPONSE-BODY: Parsed JSON response."
     (cl-incf helm-raindrop--debug-current-collection-processed-items items-count)
     (cl-incf helm-raindrop--debug-total-items items-count))
   (when (eq helm-raindrop-debug-mode 'debug)
-    (let ((total-collections (length (helm-raindrop-normalize-collection-ids)))
-          (remaining-collections (length helm-raindrop--remaining-collection-ids)))
+    (let ((total-collections (length helm-raindrop-collections))
+          (remaining-collections (length helm-raindrop--remaining-collections)))
       (message "[Raindrop] Succeed to GET %s [collections: %d/%d] [items: %d/%d] (%0.1fsec) [rate limit: %d/%d] at %s."
                url
                (1+ (- total-collections remaining-collections))
@@ -640,19 +568,6 @@ RESPONSE-BODY: Parsed JSON response."
                (or helm-raindrop--ratelimit-remaining 0)
                (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
                (helm-raindrop-format-current-time)))))
-
-(defun helm-raindrop-debug-collections-finish (url collections)
-  "Log successful API request for a collection list.
-URL: Request URL.
-COLLECTIONS: Fetched collections."
-  (when (eq helm-raindrop-debug-mode 'debug)
-    (message "[Raindrop] Succeed to GET %s [%d collections] (%0.1fsec) [rate limit: %d/%d] at %s."
-             url
-             (length collections)
-             (helm-raindrop-elapsed-seconds helm-raindrop--debug-start-time)
-             (or helm-raindrop--ratelimit-remaining 0)
-             (or helm-raindrop--ratelimit-limit helm-raindrop--default-ratelimit)
-             (helm-raindrop-format-current-time))))
 
 (defun helm-raindrop-session-abort-message (url error-thrown)
   "Report that the session was aborted.
@@ -687,7 +602,7 @@ RETRY-COUNT: Attempt number."
   (when (memq helm-raindrop-debug-mode '(info debug))
     (message "[Raindrop] Total: %d requests completed for %d collections (%d items) in %0.1fsec at %s."
              helm-raindrop--debug-request-count
-             (length (helm-raindrop-normalize-collection-ids))
+             (length helm-raindrop-collections)
              helm-raindrop--debug-total-items
              (helm-raindrop-elapsed-seconds helm-raindrop--debug-total-start-time)
              (helm-raindrop-format-current-time))))
@@ -712,8 +627,8 @@ RETRY-COUNT: Attempt number."
   "Initialize `helm-raindrop' and start cache update."
   (unless helm-raindrop-access-token
     (error "Variable `helm-raindrop-access-token' is nil"))
-  (unless helm-raindrop-collection-ids
-    (error "Variable `helm-raindrop-collection-ids' is nil"))
+  (unless helm-raindrop-collections
+    (error "Variable `helm-raindrop-collections' is nil"))
   (helm-raindrop-set-timer))
 
 (provide 'helm-raindrop)
