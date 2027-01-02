@@ -88,9 +88,9 @@ collection ごとの Helm ソースをリストで返す関数です。自分の
       :buffer "*helm raindrop*")
 
 ;; 他のソースと組み合わせる
-(helm :sources (append (helm-raindrop-sources)
-                       '(helm-source-bookmarks
-                         helm-source-recentf))
+(helm :sources `(,@(helm-raindrop-sources)
+                 helm-source-bookmarks
+                 helm-source-recentf)
       :buffer "*helm multi*")
 ```
 

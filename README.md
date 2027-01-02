@@ -88,9 +88,9 @@ A function that returns a list of Helm sources, one per collection. Use it in yo
       :buffer "*helm raindrop*")
 
 ;; Combine with other sources
-(helm :sources (append (helm-raindrop-sources)
-                       '(helm-source-bookmarks
-                         helm-source-recentf))
+(helm :sources `(,@(helm-raindrop-sources)
+                 helm-source-bookmarks
+                 helm-source-recentf)
       :buffer "*helm multi*")
 ```
 
