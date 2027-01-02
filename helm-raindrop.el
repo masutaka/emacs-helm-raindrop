@@ -465,6 +465,16 @@ Returns nil if no highlights exist."
   "Extract total item count from RESPONSE-BODY."
   (cdr (assoc 'count response-body)))
 
+;; Not a function, because the byte compiler could not check FMT against ARGS.
+(defmacro helm-raindrop-log (level fmt &rest args)
+  "Show a message if `helm-raindrop-debug-mode' enables LEVEL.
+LEVEL: `info' or `debug'.
+FMT: Format string, which must be a literal.
+ARGS: Arguments for FMT, evaluated only when the message is shown."
+  `(when (or (eq helm-raindrop-debug-mode 'debug)
+             (eq helm-raindrop-debug-mode ,level))
+     (message ,(concat "[Raindrop] " fmt) ,@args)))
+
 ;;; Rate limit handler
 
 (defun helm-raindrop-init-ratelimit-state ()
@@ -519,13 +529,6 @@ COLLECTION-ID, PAGE, RETRY-COUNT: Request parameters."
     (run-at-time wait-seconds nil #'helm-raindrop-do-http-request collection-id page (1+ retry-count))))
 
 ;;; Log
-
-(defun helm-raindrop-log (level format-string &rest args)
-  "Show a message if `helm-raindrop-debug-mode' enables LEVEL.
-LEVEL: `info' or `debug'.
-FORMAT-STRING and ARGS are passed to `format-message'."
-  (when (memq helm-raindrop-debug-mode (if (eq level 'info) '(info debug) '(debug)))
-    (message "[Raindrop] %s" (apply #'format-message format-string args))))
 
 (defun helm-raindrop-count-items (page response-body)
   "Add the items in RESPONSE-BODY to the counters.
