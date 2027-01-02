@@ -19,7 +19,7 @@
 
 - Searches your Raindrop.io items with Helm's matching
 - Supports multiple collections and nested collections
-- Shows each item's collection path (e.g. `Tech/Emacs`) and lets you search by collection name
+- Groups items by collection, each in its own Helm source
 - Shows the title, URL, tags, notes, and highlights of each item
 - Supports Japanese search with Migemo
 - Updates its cache periodically and asynchronously
@@ -44,7 +44,7 @@ You can install `helm-raindrop.el` from [MELPA](https://melpa.org) with package.
 
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collection-ids "123456") ;; For https://app.raindrop.io/my/123456, it's 123456.
+(setq helm-raindrop-collections '(("Tech" . "123456"))) ;; For https://app.raindrop.io/my/123456, it's 123456.
 (helm-raindrop-initialize)
 ```
 
@@ -52,7 +52,10 @@ You can install `helm-raindrop.el` from [MELPA](https://melpa.org) with package.
 
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collection-ids '("123456" "789012" "345678")) ;; Multiple collection IDs
+(setq helm-raindrop-collections
+      '(("Unsorted" . "-1")
+        ("Tech" . "123456")
+        ("Recipes" . "789012")))
 (helm-raindrop-initialize)
 ```
 
@@ -85,19 +88,19 @@ M-x helm-raindrop
 - `TAB`: Show available actions
 - `C-j`: Show persistent action (preview without closing Helm)
 
-### `helm-raindrop-source`
+### `helm-raindrop-sources`
 
-A Helm source that can be used in your own Helm configurations or combined with other Helm sources.
+A function that returns a list of Helm sources, one per collection. Use it in your own Helm configurations or combine it with other Helm sources.
 
 ```lisp
-;; Use as a standalone source
-(helm :sources 'helm-raindrop-source
+;; Use only the Raindrop.io sources
+(helm :sources (helm-raindrop-sources)
       :buffer "*helm raindrop*")
 
 ;; Combine with other sources
-(helm :sources '(helm-raindrop-source
-                 helm-source-bookmarks
-                 helm-source-recentf)
+(helm :sources (append (helm-raindrop-sources)
+                       '(helm-source-bookmarks
+                         helm-source-recentf))
       :buffer "*helm multi*")
 ```
 
@@ -108,22 +111,22 @@ A Helm source that can be used in your own Helm configurations or combined with 
 - `helm-raindrop-access-token` (default: `nil`)
     - Your Raindrop.io test token
     - You can create one at https://app.raindrop.io/settings/integrations
-- `helm-raindrop-collection-ids` (default: `nil`)
-    - Collection IDs to fetch items from
-    - If the collection URL is `https://app.raindrop.io/my/123456`, then use `"123456"`
-    - Can be either a single string or a list of strings for multiple collections
-    - Special values:
+- `helm-raindrop-collections` (default: `nil`)
+    - Collections to fetch items from, as an alist of `(NAME . ID)`
+    - Helm shows the collections in this order
+    - `NAME` is shown in the source header. It can be any unique string and does not have to match the name on Raindrop.io
+    - After you change a `NAME`, its items appear once the cache is updated
+    - If the collection URL is `https://app.raindrop.io/my/123456`, then use `"123456"` as `ID`
+    - Special IDs:
         - `"0"`: All items (except trash)
         - `"-1"`: Unsorted items
         - `"-99"`: Trash items
-    - Examples:
-        - `"123456"` (single collection)
-        - `'("123456" "789012")` (multiple collections)
 
 ### Optional Settings
 
 - `helm-raindrop-include-nested-collections` (default: `t`)
     - Whether to include items from nested collections
+    - They appear in the source of the configured parent collection
 - `helm-raindrop-file` (default: `~/.emacs.d/helm-raindrop`)
     - Cache file path for storing Raindrop items
     - This file is automatically updated at specified intervals
