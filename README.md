@@ -40,21 +40,11 @@ You can install `helm-raindrop.el` from [MELPA](https://melpa.org) with package.
 
 ## Setup
 
-### Basic setup (single collection)
-
-```lisp
-(setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collections '(("Tech" . "123456"))) ;; For https://app.raindrop.io/my/123456, it's 123456.
-(helm-raindrop-initialize)
-```
-
-### Multiple collections setup
-
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
 (setq helm-raindrop-collections
       '(("Unsorted" . "-1")
-        ("Tech" . "123456")
+        ("Tech" . "123456") ;; For https://app.raindrop.io/my/123456, it's 123456.
         ("Recipes" . "789012")))
 (helm-raindrop-initialize)
 ```

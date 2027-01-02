@@ -40,21 +40,11 @@ https://github.com/user-attachments/assets/291b762c-4a8c-4721-a188-db8900619d6c
 
 ## Setup
 
-### 基本の設定（collection が 1 つの場合）
-
-```lisp
-(setq helm-raindrop-access-token "Your app test token")
-(setq helm-raindrop-collections '(("Tech" . "123456"))) ;; https://app.raindrop.io/my/123456 なら 123456
-(helm-raindrop-initialize)
-```
-
-### collection が複数の場合
-
 ```lisp
 (setq helm-raindrop-access-token "Your app test token")
 (setq helm-raindrop-collections
       '(("未整理" . "-1")
-        ("Tech" . "123456")
+        ("Tech" . "123456") ;; https://app.raindrop.io/my/123456 なら 123456
         ("Recipes" . "789012")))
 (helm-raindrop-initialize)
 ```
